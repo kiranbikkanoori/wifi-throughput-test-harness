@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.Python
+.venv/
+venv/
+.env
+*.egg-info/
+.DS_Store
+
+# Lab run artifacts (logs, pcaps, tarballs)
+tput_smoke_output/
+legacy_src/tput_smoke_output/
+*.pcap
+*.tar.gz
