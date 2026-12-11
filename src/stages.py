@@ -5,11 +5,17 @@ from __future__ import annotations
 from typing import Mapping
 
 from src import console
-from src.types import RunContext, StageHandler, StageId, StageResult, TputType
+from src.types import RunContext, StageHandler, StageId, StageResult, TputType, WifiMode
 
 
-def stage_plan(tput_type: TputType, *, use_sniffer: bool, use_peer_wifi: bool) -> list[StageId]:
-    """Ordered stages for one AP throughput type."""
+def stage_plan(
+    tput_type: TputType,
+    *,
+    use_sniffer: bool,
+    use_peer_wifi: bool,
+    wifi_mode: WifiMode = "ap",
+) -> list[StageId]:
+    """Ordered stages for one throughput type (AP or STA)."""
     plan: list[StageId] = [
         "artifacts",
         "environment",
@@ -19,8 +25,10 @@ def stage_plan(tput_type: TputType, *, use_sniffer: bool, use_peer_wifi: bool) -
     ]
     if use_sniffer:
         plan.append("sniffer")
+    # AP live arms TX server before RTT; dry plan keeps peer_wifi before iperf.
+    # STA: no peer_wifi; TX server / RX client after dut_reach (dry timing).
     plan.append("dut_reach")
-    if use_peer_wifi:
+    if wifi_mode == "ap" and use_peer_wifi:
         plan.append("peer_wifi")
     if tput_type.endswith("_tx"):
         plan.append("iperf_server")
@@ -42,8 +50,9 @@ def run_stage_plan(
         ctx.tput_type,
         use_sniffer=ctx.use_sniffer,
         use_peer_wifi=ctx.use_peer_wifi,
+        wifi_mode=ctx.wifi_mode,
     )
-    console.plain(f"=== Dry run AP {ctx.label} ===")
+    console.plain(f"=== Dry run {ctx.mode_label} {ctx.label} ===")
     console.detail(f"Stage plan: {' → '.join(plan)}")
 
     for stage_id in plan:

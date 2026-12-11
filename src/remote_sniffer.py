@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import config
+import paramiko
 
 from src import logutil as smoke
 from src.ssh_util import ssh_connect, ssh_exec

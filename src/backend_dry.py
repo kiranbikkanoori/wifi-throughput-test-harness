@@ -278,6 +278,13 @@ def stage_dut_reach(ctx: RunContext) -> StageResult:
 
 
 def stage_peer_wifi(ctx: RunContext) -> StageResult:
+    if ctx.wifi_mode == "sta":
+        return StageResult(
+            stage="peer_wifi",
+            ok=True,
+            skipped=True,
+            message="Peer Wi-Fi not used in STA mode",
+        )
     console.stage_start("Peer Wi-Fi profile check (dry — no connect)")
     cfg = _cfg(ctx)
     ssid = str(cfg.get("wifi_ssid") or "")
@@ -316,34 +323,25 @@ def stage_peer_wifi(ctx: RunContext) -> StageResult:
 
 
 def _iperf_cmd(ctx: RunContext, *, role: str) -> str:
-    cfg = _cfg(ctx)
-    port = int(cfg.get("iperf_port") or 5005)
-    duration = int(cfg.get("iperf_duration_sec") or 30)
-    dut_ip = str(cfg.get("dut_ap_ip") or "192.168.10.10")
-    rate = str(cfg.get("iperf_udp_client_rate") or "100M")
-    is_tcp = ctx.tput_type.startswith("tcp")
+    from src.iperf_cmds import (
+        format_iperf_cmd,
+        iperf_client_template,
+        iperf_format_kwargs,
+        iperf_server_template,
+    )
+
+    kw = iperf_format_kwargs(ctx.tput_type, cfg=_cfg(ctx))
     if role == "server":
-        if is_tcp:
-            tmpl = cfg.get("iperf_tcp_server_cmd") or "iperf -s -i 1 -p {port}"
-        else:
-            tmpl = cfg.get("iperf_udp_server_cmd") or "iperf -s -i 1 -p {port} -u"
-    else:
-        if is_tcp:
-            tmpl = cfg.get("iperf_tcp_client_cmd") or (
-                "iperf -c {dut_ip} -p {port} -t {duration} -i 1"
-            )
-        else:
-            tmpl = cfg.get("iperf_udp_client_cmd") or (
-                "iperf -c {dut_ip} -u -p {port} -t {duration} -i 1 -b {rate}"
-            )
-    return str(tmpl).format(port=port, dut_ip=dut_ip, duration=duration, rate=rate)
+        return format_iperf_cmd(iperf_server_template(ctx.tput_type), **kw)
+    return format_iperf_cmd(iperf_client_template(ctx.tput_type), **kw)
 
 
 def stage_iperf_server(ctx: RunContext) -> StageResult:
     console.stage_start("Starting iperf server on Linux peer (dry)")
     cfg = _cfg(ctx)
     cmd = _iperf_cmd(ctx, role="server")
-    console.plain(f"Host IP: {cfg.get('iperf_host')} · expect Wi-Fi IP: {cfg.get('peer_server_ip')}")
+    peer = cfg.get("server_ip") or cfg.get("peer_server_ip")
+    console.plain(f"Host IP: {cfg.get('iperf_host')} · peer/server IP: {peer}")
     console.plain(f"Command: {cmd}")
     console.progress_wait("Iperf server running (dry)", DRY_IPERF_WAIT_SEC)
     return StageResult(stage="iperf_server", ok=True, message="Iperf server dry-PASS", data={"cmd": cmd})
@@ -353,7 +351,8 @@ def stage_iperf_client(ctx: RunContext) -> StageResult:
     console.stage_start("Starting iperf client on Linux peer (dry)")
     cfg = _cfg(ctx)
     cmd = _iperf_cmd(ctx, role="client")
-    console.plain(f"Target DUT IP: {cfg.get('dut_ap_ip')}")
+    dut = cfg.get("dut_ip") or cfg.get("dut_ap_ip")
+    console.plain(f"Target DUT IP: {dut}")
     console.plain(f"Command: {cmd}")
     console.progress_wait("Iperf client running (dry)", DRY_IPERF_WAIT_SEC)
     return StageResult(stage="iperf_client", ok=True, message="Iperf client dry-PASS", data={"cmd": cmd})
@@ -372,7 +371,7 @@ def stage_tput_result(ctx: RunContext) -> StageResult:
 def stage_package(ctx: RunContext) -> StageResult:
     console.stage_start("Package dry summary")
     summary = {
-        "mode": "AP",
+        "mode": ctx.mode_label,
         "dry_run": True,
         "type": ctx.label,
         "ok": not ctx.abort and all(r.ok or r.skipped for r in ctx.results),

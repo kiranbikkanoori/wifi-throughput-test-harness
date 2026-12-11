@@ -24,9 +24,15 @@ def make_session_dir(label: str = "ap_tput") -> Path:
     return session_dir
 
 
-def type_artifact_dir(session_dir: Path, tput_type: str) -> Path:
-    """Per-type subfolder inside the session (ap_udp_tx, ap_udp_rx, ...)."""
-    out_dir = session_dir / f"ap_{tput_type}"
+def type_artifact_dir(
+    session_dir: Path,
+    tput_type: str,
+    *,
+    wifi_mode: str = "ap",
+) -> Path:
+    """Per-type subfolder inside the session (ap_udp_tx, sta_udp_rx, ...)."""
+    prefix = "sta" if str(wifi_mode).lower() == "sta" else "ap"
+    out_dir = session_dir / f"{prefix}_{tput_type}"
     out_dir.mkdir(parents=True, exist_ok=True)
     return out_dir
 
@@ -102,7 +108,7 @@ def diagnose_run_failure(
             "RTT control block not found — chip image likely does not match "
             f"this .out's _SEGGER_RTT. Re-run with --flash for {state.label}."
         )
-    if rtt_size < 200 and not state.cfg and not state.ap_started:
+    if rtt_size < 200 and not state.cfg and not state.ap_started and not state.tput_started:
         if not do_flash:
             return (
                 "RTT almost empty and --flash was NOT used. Chip may still be "
@@ -114,8 +120,10 @@ def diagnose_run_failure(
         )
     if state.ap_started and is_rx_type(state.tput_type) and not state.listening:
         return "AP started but never saw Listening / RX start — iperf client not started"
+    if is_rx_type(state.tput_type) and not state.listening and not state.tput_started:
+        return "RX run never saw Listening / throughput start — iperf client not started"
     if state.listening and is_rx_type(state.tput_type) and not state.mbps:
-        return "Listening seen but no throughput result — check iperf_linux.log / peer Wi-Fi"
+        return "Listening seen but no throughput result — check iperf_linux.log / peer connectivity"
     if state.tput_started and not state.mbps:
         return "Throughput start seen but no Mbps result line"
     return "Throughput markers missing — see application_rtt.log and run_summary flags"

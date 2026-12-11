@@ -35,6 +35,68 @@ def _peer_wifi_settings() -> tuple[str, str, str]:
     return ssid, iface, expect_ip
 
 
+def peer_wifi_query_state(
+    client: paramiko.SSHClient,
+    *,
+    iface: str,
+) -> tuple[int, str]:
+    """Read connection name, state, and IPv4 on the Wi-Fi iface (no changes)."""
+    iface_q = shlex.quote(iface)
+    cmd = (
+        f"echo IFACE:{iface}; "
+        f"nmcli -t -f GENERAL.STATE,GENERAL.CONNECTION device show {iface_q} 2>/dev/null || true; "
+        f"ip -4 -o addr show dev {iface_q} 2>/dev/null || true; "
+        # Active Wi-Fi SSID on this iface (blank if not associated)
+        f"SSID=$(nmcli -t -f ACTIVE,SSID,DEVICE device wifi list ifname {iface_q} 2>/dev/null "
+        f"| awk -F: -v d={iface_q} '$1==\"yes\" && $3==d {{print $2; exit}}'); "
+        f"echo ACTIVE_SSID:${{SSID:-}}"
+    )
+    smoke.log_step("W?", f"Peer Wi-Fi status iface={iface}")
+    code, stdout, stderr = ssh_exec(client, "bash -lc " + shlex.quote(cmd), timeout=30)
+    return code, (stdout + stderr).strip()
+
+
+def peer_wifi_parse_active_connection(text: str) -> str:
+    """nmcli GENERAL.CONNECTION value, or empty if disconnected / unknown."""
+    m = re.search(r"^GENERAL\.CONNECTION:(.*)$", text, re.MULTILINE)
+    if not m:
+        return ""
+    val = m.group(1).strip()
+    if not val or val == "--":
+        return ""
+    return val
+
+
+def peer_wifi_parse_active_ssid(text: str) -> str:
+    m = re.search(r"^ACTIVE_SSID:(.*)$", text, re.MULTILINE)
+    if not m:
+        return ""
+    return m.group(1).strip()
+
+
+def peer_wifi_already_on_target(
+    text: str,
+    *,
+    ssid: str,
+    expect_ip: str,
+    iface: str,
+) -> bool:
+    """
+    True if iface is already on our SoftAP with the expected static IP.
+
+    Profile name (GENERAL.CONNECTION) must match wifi_ssid. ACTIVE_SSID is an
+    extra check when nmcli reports it.
+    """
+    conn = peer_wifi_parse_active_connection(text)
+    active_ssid = peer_wifi_parse_active_ssid(text)
+    if conn != ssid:
+        return False
+    # When nmcli reports an in-use SSID, it must match (guards renamed profiles)
+    if active_ssid and active_ssid != ssid:
+        return False
+    return peer_wifi_verify_ip(text, expect_ip=expect_ip, iface=iface)
+
+
 def peer_wifi_disconnect(
     client: paramiko.SSHClient,
     *,
@@ -105,10 +167,11 @@ def peer_wifi_verify_ip(text: str, *, expect_ip: str, iface: str) -> bool:
 
 def peer_wifi_associate(out_dir: Path | None = None) -> dict:
     """
-    Full peer associate for SoftAP runs (reusable entry point):
-      1) disconnect anything on peer_wifi_iface
-      2) nmcli connection up <wifi_ssid> ifname <peer_wifi_iface>
-      3) require peer_server_ip on that iface
+    Peer associate for SoftAP runs:
+      1) Query iface — if already on wifi_ssid with peer_server_ip, keep it
+         (avoids bouncing auto-join and RST'ing DUT TCP_TX connect)
+      2) Else disconnect wrong/other association, then nmcli connection up
+      3) Require peer_server_ip on that iface
 
     Profile must already exist on iperf_host (static IP configured once by hand).
     SSID comes from CONFIG['wifi_ssid'] — change SoftAP SSID in CONFIG (and
@@ -120,10 +183,36 @@ def peer_wifi_associate(out_dir: Path | None = None) -> dict:
         "iface": iface,
         "expect_ip": expect_ip,
         "ok": False,
+        "skipped_bounce": False,
     }
     client = _peer_wifi_ssh()
     chunks: list[str] = []
     try:
+        _cq, tq = peer_wifi_query_state(client, iface=iface)
+        chunks.append("=== status ===\n" + tq)
+
+        if peer_wifi_already_on_target(
+            tq, ssid=ssid, expect_ip=expect_ip, iface=iface
+        ):
+            result["skipped_bounce"] = True
+            result["activated"] = True
+            result["ip_ok"] = True
+            result["ok"] = True
+            result["output"] = "\n".join(chunks)[-4000:]
+            smoke.log_ok(
+                f"Peer already on {ssid!r} with {expect_ip} — skip disconnect/reconnect"
+            )
+            if out_dir is not None:
+                log_path = out_dir / "peer_wifi_connect.log"
+                log_path.write_text("\n".join(chunks) + "\n", encoding="utf-8")
+                result["log"] = str(log_path)
+            return result
+
+        conn = peer_wifi_parse_active_connection(tq) or "(none)"
+        smoke.log_info(
+            f"Peer not ready (connection={conn!r}); disconnect + connect to {ssid!r}"
+        )
+
         _c0, t0 = peer_wifi_disconnect(client, iface=iface)
         chunks.append("=== disconnect ===\n" + t0)
 

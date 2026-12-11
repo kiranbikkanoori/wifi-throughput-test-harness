@@ -24,8 +24,10 @@ def select_app_out(tput_type: str) -> Path:
     if p is None:
         raw = (config.CONFIG.get(key) or "").strip()
         if not raw:
+            mode = str(config.CONFIG.get("wifi_mode") or "ap").upper()
             raise SystemExit(
-                f"[FAIL] CONFIG['{key}'] is empty. Set the path for AP {tput_type.upper()} .out"
+                f"[FAIL] CONFIG['{key}'] is empty. "
+                f"Set the path for {mode} {tput_type.upper()} .out"
             )
         raise SystemExit(f"[FAIL] {key} not found: {raw}")
     config.CONFIG["app_out"] = str(p)

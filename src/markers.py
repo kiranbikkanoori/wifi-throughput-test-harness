@@ -59,8 +59,9 @@ class ApTputState:
         m = TPUT_CFG_RE.search(text)
         if m:
             self.cfg = m.groupdict()
+            mode = (self.cfg.get("mode") or "AP").upper()
             console.milestone(
-                f"AP up · SSID={self.cfg.get('ssid')} CHAN={self.cfg.get('chan')} "
+                f"{mode} cfg · SSID={self.cfg.get('ssid')} CHAN={self.cfg.get('chan')} "
                 f"IP={self.cfg.get('ip')} TYPE={self.cfg.get('type')}"
             )
             self.cfg_ready.set()
